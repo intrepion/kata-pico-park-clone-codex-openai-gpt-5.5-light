@@ -6,9 +6,12 @@
   "scripts": {
     "check": "node --check game.js && npx playwright test tests --reporter=line",
     "check:syntax": "node --check game.js",
-    "check:browser": "npx playwright test tests --reporter=line"
+    "check:browser": "npx playwright test tests --reporter=line",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0"
+    "@playwright/test": "^1.63.0",
+    "typescript": "5.9.3"
   }
 }
