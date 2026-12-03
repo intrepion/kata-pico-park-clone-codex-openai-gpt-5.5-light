@@ -24,3 +24,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config playwright.http.config.js
       - run: node scripts/verify-arcade.mjs
+      - name: Report authored coverage
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          npm ci --prefix .github/coverage --ignore-scripts
+          npm run --prefix .github/coverage report
