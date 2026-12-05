@@ -69,3 +69,33 @@ test('a Pip pushes a block and final-stage cues play only when sound is on',()=>
  const e=f.read().exit;f.api.setPipPosition(0,e.x+4,e.y+4);f.api.setPipPosition(1,e.x+5,e.y+4);f.step();a.equal(f.read().complete,true);a.match(f.node('#status').textContent,/Stage Set clear/);
  a.deepEqual(tones,[740,520,880]);f.key('KeyM');f.key('KeyR');a.deepEqual(tones,[740,520,880]);a.equal(f.read().complete,false);f.record();
 });
+test('a held jump does not bounce on landing, and a fresh press jumps independently',()=>{
+ const f=fixture();f.step(60);
+ const ground=f.read().pips;
+ a.equal(ground[0].grounded,true);a.equal(ground[1].grounded,true);
+ f.key('KeyW');f.step(5);
+ a.ok(f.read().pips[0].y<ground[0].y);
+ a.equal(f.read().pips[1].y,ground[1].y);
+ f.step(70);
+ a.deepEqual(f.read().pips,ground,'holding through landing does not auto-jump');
+ f.key('KeyW','keyup');f.step();
+ f.key('ArrowUp');f.step(5);
+ a.ok(f.read().pips[1].y<ground[1].y);
+ a.equal(f.read().pips[0].y,ground[0].y);
+ f.record();
+});
+test('a damaged profile recovers and a slower repeat does not overwrite the best time',()=>{
+ const f=fixture(new Map([['pocketPark.v1','{damaged']]));
+ a.equal(f.read().levelId,'group-exit');a.equal(f.read().playerCount,2);a.deepEqual(f.read().bestTimes,{});
+ const finish=()=>{
+  const e=f.read().exit;
+  f.api.setPipPosition(0,e.x+4,e.y+4);
+  f.api.setPipPosition(1,e.x+5,e.y+4);
+  f.step();a.equal(f.read().complete,true);
+ };
+ f.step(2);finish();
+ const best=f.read().bestTimes['group-exit'];a.ok(best>0);
+ f.key('KeyR');f.step(10);finish();
+ a.equal(f.read().bestTimes['group-exit'],best);
+ f.record();
+});
