@@ -3,21 +3,24 @@ const {createInstrumenter}=require('istanbul-lib-instrument'),{createCoverageMap
 const src='game.ts',i=createInstrumenter({esModules:false,parserPlugins:['typescript']});
 const js=ts.transpileModule(i.instrumentSync(fs.readFileSync(require('node:path').join(__dirname,'..','..',src),'utf8'),src),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const expected=JSON.parse(JSON.stringify(i.lastFileCoverage())),all=createCoverageMap({});
-function fixture(data=new Map(),AudioContext){
+function fixture(data=new Map(),AudioContext,missing=null){
  const nodes=new Map(),frames=[],draws=[];let now=1000;
  const gradient={addColorStop(){}};
  const ctx=new Proxy({fillText:s=>draws.push(s),createLinearGradient:()=>gradient,createRadialGradient:()=>gradient},{get:(t,k)=>t[k]??(()=>{})});
  class N extends EventTarget{
   attrs={};style={};dataset={};children=[];width=1024;height=600;
-  getContext(){return ctx}setAttribute(k,v){this.attrs[k]=v}
+  getContext(){return missing==='context'?null:ctx}setAttribute(k,v){this.attrs[k]=v}
   click(){this.dispatchEvent(new Event('click'));}
  }
- const node=k=>{if(!nodes.has(k))nodes.set(k,new N);return nodes.get(k);};
+ const node=k=>{if(missing===k)return null;if(!nodes.has(k))nodes.set(k,new N);return nodes.get(k);};
  const window=Object.assign(new EventTarget(),{AudioContext,matchMedia:()=>({matches:false})});
  const env=vm.createContext({window,document:{querySelector:node},HTMLElement:N,HTMLCanvasElement:N,localStorage:{getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)},performance:{now:()=>now},requestAnimationFrame:f=>frames.push(f)});
- vm.runInContext(js,env,{timeout:1500});
+ const launch=()=>vm.runInContext(js,env,{timeout:1500});
+ const record=()=>{const proof=JSON.parse(JSON.stringify(env.__coverage__));a.deepEqual(Object.keys(proof),[src]);for(const k of ['statementMap','fnMap','branchMap'])a.deepEqual(proof[src][k],expected[k]);all.merge(proof);};
+ if(missing)return {launch,record};
+ launch();
  const key=(code,type='keydown')=>window.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{code}));
- return {data,node,draws,key,api:window.pocketParkTest,read:()=>JSON.parse(JSON.stringify(window.pocketParkTest.snapshot())),step(n=1){while(n--){now+=16;a.equal(frames.length,1);frames.shift()(now);}},record(){const proof=JSON.parse(JSON.stringify(env.__coverage__));a.deepEqual(Object.keys(proof),[src]);for(const k of ['statementMap','fnMap','branchMap'])a.deepEqual(proof[src][k],expected[k]);all.merge(proof);}};
+ return {data,node,draws,key,api:window.pocketParkTest,read:()=>JSON.parse(JSON.stringify(window.pocketParkTest.snapshot())),step(n=1){while(n--){now+=16;a.equal(frames.length,1);frames.shift()(now);}},record};
 }
 test('crew/settings and all six stage titles are driven by actual UI controls',()=>{
  const f=fixture(),levels=['group-exit','body-stack','shared-key','pressure-plate','timed-door','mixed-finale'];
@@ -36,7 +39,7 @@ test('keyboard movement is per player and all teammates must exit before a run i
  f.api.setPipPosition(1,e.x+5,e.y+4);f.step();a.equal(f.read().complete,true);a.ok(Object.keys(f.read().bestTimes).length>0);
  f.key('KeyR');a.equal(f.read().complete,false);a.equal(f.read().pips[0].x,start.pips[0].x);f.record();
 });
-test.after(()=>{const {lines,branches}=all.getCoverageSummary().toJSON();console.log(JSON.stringify({scope:[src],lines,branches}));fs.writeFileSync(require('node:path').join(__dirname,'coverage-report.json'),JSON.stringify({scope:[src],lines,branches})+'\n');});
+test.after(()=>{if(process.env.COVERAGE_OUTPUT)fs.writeFileSync(process.env.COVERAGE_OUTPUT,JSON.stringify(all.toJSON()));const {lines,branches}=all.getCoverageSummary().toJSON();console.log(JSON.stringify({scope:[src],lines,branches}));fs.writeFileSync(require('node:path').join(__dirname,'coverage-report.json'),JSON.stringify({scope:[src],lines,branches})+'\n');});
 test('shared key opens the team door, while a pressure plate requires a Pip or block on it',()=>{
  const f=fixture();f.key('Digit3');a.equal(f.read().doorOpen,false);
  f.api.setPipPosition(1,485,337);f.step();a.equal(f.read().hasSharedKey,true);a.equal(f.read().doorOpen,true);
@@ -97,5 +100,82 @@ test('a damaged profile recovers and a slower repeat does not overwrite the best
  const best=f.read().bestTimes['group-exit'];a.ok(best>0);
  f.key('KeyR');f.step(10);finish();
  a.equal(f.read().bestTimes['group-exit'],best);
+ f.record();
+});
+
+test('Pips stop against walls and jumping beneath a platform cannot pass through it',()=>{
+ const f=fixture();f.step(60);
+ f.api.setPipPosition(0,36,476);f.key('KeyA');f.step(2);f.key('KeyA','keyup');
+ a.equal(f.read().pips[0].x,36);
+ f.api.setPipPosition(0,896,476);f.key('KeyD');f.step(2);f.key('KeyD','keyup');
+ a.equal(f.read().pips[0].x,896);
+ f.api.setPipPosition(0,230,476);f.step();
+ const airborne=[];f.key('KeyW');
+ for(let frame=0;frame<25;frame++){f.step();airborne.push(f.read().pips[0].y);}
+ f.key('KeyW','keyup');
+ a.equal(Math.min(...airborne),432);
+ a.equal(f.read().pips[0].y,476);
+ f.record();
+});
+
+test('stacking catches a falling Pip on the other player, without moving the base',()=>{
+ const f=fixture();
+ f.api.setPipPosition(0,130,476);
+ f.api.setPipPosition(1,132,440);
+ f.step(12);
+ const [base,upper]=f.read().pips;
+ a.equal(base.y,476);
+ a.equal(upper.y+28,base.y);
+ a.equal(upper.grounded,true);
+ f.record();
+});
+
+test('blocks and Pips cannot push through either edge of the room',()=>{
+ const f=fixture();f.key('Digit4');
+ for(const [blockX,pipX,key] of [[36,68,'KeyA'],[892,864,'KeyD']]){
+  f.api.setPushBlockPosition(0,blockX,472);
+  f.api.setPipPosition(0,pipX,476);
+  f.key(key);f.step(5);f.key(key,'keyup');
+  a.equal(f.read().pushBlocks[0].x,blockX);
+  a.equal(f.read().pips[0].x,pipX);
+ }
+ const block=f.read().pushBlocks[0].x;
+ f.api.setPipPosition(0,500,476);f.key('KeyA');f.step(3);f.key('KeyA','keyup');
+ a.equal(f.read().pushBlocks[0].x,block);
+ f.record();
+});
+
+test('finishing freezes the score clock and movement; reduced motion shortcut is persisted',()=>{
+ const f=fixture();
+ f.key('KeyV');a.equal(f.read().reducedMotion,true);
+ a.equal(fixture(f.data).read().reducedMotion,true);
+ const {exit}=f.read();
+ f.api.setPipPosition(0,exit.x+5,exit.y+5);f.api.setPipPosition(1,exit.x+8,exit.y+5);f.step();
+ const completed=f.read();
+ a.equal(completed.complete,true);
+ f.key('KeyD');f.step(10);f.key('KeyD','keyup');
+ a.equal(f.read().elapsedMs,completed.elapsedMs);
+ a.deepEqual(f.read().pips,completed.pips);
+ f.record();
+});
+
+test('startup reports the missing canvas or unavailable rendering context clearly',()=>{
+ for (const [missing,error] of [['#game',/Unexpected element #game/],['context',/Canvas 2D is unavailable/]]){
+  const f=fixture(new Map(),undefined,missing);
+  a.throws(f.launch,error);
+  f.record();
+ }
+});
+
+test('fixture controls clamp supported settings and single-step the actual game and renderer',()=>{
+ const f=fixture();
+ f.api.setLevel(100);a.equal(f.read().levelId,'mixed-finale');
+ f.api.setLevel(-100);a.equal(f.read().levelId,'group-exit');
+ f.api.setPlayerCount(10);a.equal(f.read().pips.length,4);
+ f.api.setPlayerCount(0);a.equal(f.read().pips.length,2);
+ const before=f.read(),draws=f.draws.length;
+ f.api.tick(16);
+ a.equal(f.read().elapsedMs,before.elapsedMs+16);
+ a.ok(f.draws.length>draws);
  f.record();
 });
